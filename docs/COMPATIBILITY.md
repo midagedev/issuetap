@@ -48,6 +48,18 @@ Identities are `accountId`. Issue and comment bodies are ADF. Search is
 `POST /search/jql` with `nextPageToken` / `isLast`. Timestamps use the
 Jira layout `2006-01-02T15:04:05.000-0700`.
 
+On top of Basic auth, writes may carry issuetap identity headers:
+`X-Issuetap-Actor` (a stable opaque slug used as the accountId verbatim;
+an unknown slug is auto-provisioned), `X-Issuetap-Actor-Name` (the display
+name; a nameless slug gets a deterministic alias), and
+`X-Issuetap-Actor-Type` (`agent` or `person`, case-sensitive — absent or
+blank means `agent`; `person` provisions the account with `accountType`
+"atlassian", the Cloud spelling of a human, so a person declaring a name
+through this channel does not render as a bot; any other value is HTTP
+400 `X-Issuetap-Actor-Type must be "agent" or "person".`). An existing
+slug keeps its account type — the header decides the type of a first-seen
+slug only.
+
 | Area | Endpoints | Level | Scope |
 | --- | --- | --- | --- |
 | Myself | `GET /myself` | Supported | Credential probe. |

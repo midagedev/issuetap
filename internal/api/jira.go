@@ -110,6 +110,10 @@ const maxActorSlugLen = 128
 // checkActorHeader validates X-Issuetap-Actor before dispatch. Blank after
 // trim is ignored — identity falls through to the Basic/DefaultUser path;
 // longer than maxActorSlugLen is a 400. It never touches the header value.
+// X-Issuetap-Actor-Type (gadak GDK-1973) is read only when the actor
+// header is present: exactly "agent" or "person", case-sensitive after
+// trim — a wire contract, not prose. Blank means "agent" (the default, in
+// identity); anything else is a 400 before any handler dispatches.
 func checkActorHeader(w http.ResponseWriter, r *http.Request) bool {
 	slug := strings.TrimSpace(r.Header.Get("X-Issuetap-Actor"))
 	if len(slug) > maxActorSlugLen {
@@ -117,18 +121,33 @@ func checkActorHeader(w http.ResponseWriter, r *http.Request) bool {
 			"X-Issuetap-Actor must be at most "+strconv.Itoa(maxActorSlugLen)+" characters.")
 		return false
 	}
+	if slug != "" {
+		// Blank after trim is "agent" (the default, applied in identity);
+		// only a present-but-unknown value is rejected.
+		if t := strings.TrimSpace(r.Header.Get("X-Issuetap-Actor-Type")); t != "" && t != "agent" && t != "person" {
+			writeJiraError(w, http.StatusBadRequest,
+				`X-Issuetap-Actor-Type must be "agent" or "person".`)
+			return false
+		}
+	}
 	return true
 }
 
 // identity is the acting user for a request. Precedence (gadak GDK-588):
 // X-Issuetap-Actor — an agent slug used as the accountId verbatim,
-// auto-provisioned as an accountType "agent" user — then the Basic
-// username, then DefaultUser. The two channels stay separate: authorize()
-// still overwrites X-Issuetap-User with the Basic username and must not
-// touch the actor header.
+// auto-provisioned as an accountType "agent" user (X-Issuetap-Actor-Type
+// "person" provisions "atlassian" instead, GDK-1973; absent or blank
+// means "agent") — then the Basic username, then DefaultUser. The two
+// channels stay separate: authorize() still overwrites X-Issuetap-User
+// with the Basic username and must not touch the actor header.
 func (s *Server) identity(r *http.Request) *model.User {
 	if slug := strings.TrimSpace(r.Header.Get("X-Issuetap-Actor")); slug != "" {
-		return s.st.EnsureActor(slug, strings.TrimSpace(r.Header.Get("X-Issuetap-Actor-Name")))
+		// checkActorHeader has already gated the value to agent/person/blank.
+		accountType := strings.TrimSpace(r.Header.Get("X-Issuetap-Actor-Type"))
+		if accountType == "person" {
+			accountType = "atlassian" // the Cloud spelling of a human
+		}
+		return s.st.EnsureActor(slug, strings.TrimSpace(r.Header.Get("X-Issuetap-Actor-Name")), accountType)
 	}
 	user := r.Header.Get("X-Issuetap-User")
 	if user != "" {

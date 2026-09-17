@@ -1106,25 +1106,34 @@ func (s *Store) userOrDefault(ref string) *model.User {
 
 // EnsureActor returns the user an X-Issuetap-Actor slug names, creating it
 // when unknown (gadak GDK-588): the slug is the accountId itself, and the
-// account type is "agent" so agent-authored records render as agent
-// accounts. The display name is the X-Issuetap-Actor-Name verbatim; a
-// nameless slug gets a deterministic friendly alias (GDK-593,
-// actorAliasLocked). Lookup is the users-map key only (accountId or DC
-// username alias) — display names are never matched, and creation only
-// happens when the key is free, so one agent cannot silently become
-// another user and no alias is clobbered.
-func (s *Store) EnsureActor(slug, name string) *model.User {
+// account type is the X-Issuetap-Actor-Type mapping — accountType "agent"
+// (the empty-string default, so the no-header path is today's behaviour
+// byte for byte) or "atlassian" for X-Issuetap-Actor-Type "person"
+// (GDK-1973), the Cloud spelling of a human. The display name is the
+// X-Issuetap-Actor-Name verbatim; a nameless slug gets a deterministic
+// friendly alias (GDK-593, actorAliasLocked) whatever the kind — the alias
+// is about a missing name, not about the kind. Lookup is the users-map key
+// only (accountId or DC username alias) — display names are never matched,
+// and creation only happens when the key is free, so one agent cannot
+// silently become another user and no alias is clobbered. Both the name
+// and the type are creation-only: a slug that already exists is returned
+// as it is, whatever this call says (rewriting existing accounts is
+// deliberately out of scope, same rule as actorname.go).
+func (s *Store) EnsureActor(slug, name, accountType string) *model.User {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if u := s.userByKeyLocked(slug); u != nil {
 		cp := *u
 		return &cp
 	}
+	if accountType == "" {
+		accountType = "agent"
+	}
 	if name == "" {
 		name = s.actorAliasLocked(slug)
 	}
 	u := s.putUser(fixtures.User{
-		AccountID: slug, DisplayName: name, AccountType: "agent",
+		AccountID: slug, DisplayName: name, AccountType: accountType,
 	})
 	// identity() has no error channel: a durable-persist failure stays on
 	// PersistErr and the backoff retry, and the write that follows

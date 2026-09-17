@@ -20,6 +20,8 @@ package api_test
 // | assignee/transition changelog author is the request actor | TestActorStampsChangelogAuthors |
 // | agent authors render accountType "agent" | TestAgentAccountTypeRendersOnAuthors |
 // | accountType "agent" survives a persist reload | TestAgentAccountTypeSurvivesPersistReload |
+// | X-Issuetap-Actor-Type "person" provisions accountType "atlassian"; absent/blank defaults to "agent" | TestActorTypeHeaderPersonIsAtlassian |
+// | X-Issuetap-Actor-Type other than agent/person (case-sensitive) is 400; ignored without the actor header | TestActorTypeHeaderInvalidIs400 |
 
 import (
 	"bytes"
@@ -115,6 +117,62 @@ func commentBody(text string) map[string]any {
 			}},
 		}},
 	}
+}
+
+// actorTypeGet/actorTypePost are actorGet/actorPost plus the optional
+// X-Issuetap-Actor-Type (gadak GDK-1973). An empty actorType sends no
+// header (the plain default path).
+func actorTypeGet(t *testing.T, ts *httptest.Server, actor, actorName, actorType, path string) *http.Response {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+path, nil)
+	req.SetBasicAuth("you@example.com", "issuetap")
+	req.Header.Set("Accept", "application/json")
+	if actor != "" {
+		req.Header.Set("X-Issuetap-Actor", actor)
+	}
+	if actorName != "" {
+		req.Header.Set("X-Issuetap-Actor-Name", actorName)
+	}
+	if actorType != "" {
+		req.Header.Set("X-Issuetap-Actor-Type", actorType)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+func actorTypePost(t *testing.T, ts *httptest.Server, actor, actorName, actorType, path string, body any) *http.Response {
+	t.Helper()
+	var r io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r = bytes.NewReader(b)
+	}
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+path, r)
+	req.SetBasicAuth("you@example.com", "issuetap")
+	req.Header.Set("Accept", "application/json")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if actor != "" {
+		req.Header.Set("X-Issuetap-Actor", actor)
+	}
+	if actorName != "" {
+		req.Header.Set("X-Issuetap-Actor-Name", actorName)
+	}
+	if actorType != "" {
+		req.Header.Set("X-Issuetap-Actor-Type", actorType)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
 }
 
 // TestActorHeaderStampsCommentAuthor: with Basic auth as Ada, a POST
@@ -385,5 +443,75 @@ func TestAgentAccountTypeSurvivesPersistReload(t *testing.T) {
 	}
 	if author["accountType"] != "agent" {
 		t.Fatalf("post-reload accountType=%v, want agent (type was lost on the persist round trip)", author["accountType"])
+	}
+}
+
+// TestActorTypeHeaderPersonIsAtlassian (gadak GDK-1973): a person declaring
+// themselves through the actor channel sends X-Issuetap-Actor-Type
+// "person" and provisions accountType "atlassian" — the Cloud spelling of
+// a human, so a gadak UI renders a person, not a bot. Without the header
+// (or with a blank one) the default stays "agent", byte for byte today's
+// behaviour. A nameless person still gets the friendly alias — the alias
+// is about a missing name, not about the kind.
+func TestActorTypeHeaderPersonIsAtlassian(t *testing.T) {
+	ts := testServer(t, locale.EN, dialect.Cloud)
+	defer ts.Close()
+	v := decode(t, actorTypeGet(t, ts, "human:kim", "Kim", "person", "/rest/api/3/myself"))
+	if v["accountType"] != "atlassian" {
+		t.Fatalf("person myself accountType=%v, want atlassian", v["accountType"])
+	}
+	// The write surface agrees: a comment's rendered author is a person.
+	res := actorTypePost(t, ts, "human:kim", "Kim", "person", "/rest/api/3/issue/TAP-2/comment", commentBody("human note"))
+	if res.StatusCode != 201 {
+		t.Fatalf("comment status %d", res.StatusCode)
+	}
+	author := decode(t, res)["author"].(map[string]any)
+	if author["accountType"] != "atlassian" {
+		t.Fatalf("person comment author accountType=%v, want atlassian", author["accountType"])
+	}
+
+	// Default: absent or whitespace-blank X-Issuetap-Actor-Type is "agent".
+	for _, actorType := range []string{"", "   "} {
+		v := decode(t, actorTypeGet(t, ts, "grok:tars", "", actorType, "/rest/api/3/myself"))
+		if v["accountType"] != "agent" {
+			t.Fatalf("actorType %q: accountType=%v, want agent (the default)", actorType, v["accountType"])
+		}
+		name, _ := v["displayName"].(string)
+		// "grok:" is a known harness prefix, so the nameless alias carries
+		// the (Grok) suffix — alias and suffix do not depend on the kind.
+		if !strings.HasSuffix(name, " (Grok)") {
+			t.Fatalf("nameless person-agnostic alias=%q, want the harness-suffixed alias", name)
+		}
+	}
+}
+
+// TestActorTypeHeaderInvalidIs400: X-Issuetap-Actor-Type is a wire
+// contract, not prose — anything other than the exact lowercase "agent"
+// or "person" is a 400 naming the header, before any dispatch. Without
+// X-Issuetap-Actor the type header is not read at all: a stray value on
+// the Basic path must not turn a good request into a 400.
+func TestActorTypeHeaderInvalidIs400(t *testing.T) {
+	ts := testServer(t, locale.EN, dialect.Cloud)
+	defer ts.Close()
+	for _, actorType := range []string{"robot", "Person", "AGENT", "app", "human"} {
+		res := actorTypeGet(t, ts, "claude:354bff2b", "", actorType, "/rest/api/3/myself")
+		if res.StatusCode != http.StatusBadRequest {
+			t.Fatalf("actorType %q: status %d, want 400", actorType, res.StatusCode)
+		}
+		msg := decode(t, res)["errorMessages"].([]any)[0]
+		if msg != `X-Issuetap-Actor-Type must be "agent" or "person".` {
+			t.Fatalf("actorType %q: errorMessages[0]=%v, want the exact contract message", actorType, msg)
+		}
+	}
+	// "agent" itself is legal and explicit — same account as the default.
+	v := decode(t, actorTypeGet(t, ts, "hermes:tars", "Hermes", "agent", "/rest/api/3/myself"))
+	if v["accountType"] != "agent" {
+		t.Fatalf("explicit agent accountType=%v, want agent", v["accountType"])
+	}
+
+	// No actor header: the type header is unread — the Basic path answers.
+	v = decode(t, actorTypeGet(t, ts, "", "", "robot", "/rest/api/3/myself"))
+	if v["accountId"] != "5b10a2844c20165700ede21g" {
+		t.Fatalf("type header without actor: myself=%v, want the Basic user Ada", v["accountId"])
 	}
 }

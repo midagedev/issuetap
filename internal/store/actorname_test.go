@@ -22,6 +22,7 @@ package store
 // | the hash is locale-independent — the same slug picks the same adjective×noun pair in en and ko | TestActorAliasKoreanSharesIndexWithEnglish |
 // | the ko path keeps the conflict, explicit-name, and no-rewrite-after-locale-change contracts | TestActorAliasKoreanConflictGetsNumericSuffix, TestActorAliasKoreanExplicitNameAndLocaleChange |
 // | the Korean dictionaries are 100 single Hangul words, unique per list | TestActorNameDictionariesKO |
+// | X-Issuetap-Actor-Type decides the account type at creation only — an existing slug keeps what it has (GDK-1973) | TestActorAccountTypeIsCreationOnly |
 
 import (
 	"path/filepath"
@@ -56,7 +57,7 @@ func TestActorAliasFormat(t *testing.T) {
 	st := tinyStore(t)
 	defer st.Close()
 	for _, slug := range []string{"claude:354bff2b", "grok:tars", "zeta:9f3a", "hermes:olymp", "claude:9c2d71e0"} {
-		u := st.EnsureActor(slug, "")
+		u := st.EnsureActor(slug, "", "")
 		t.Logf("%s -> %s", slug, u.DisplayName)
 		if u.DisplayName == slug {
 			t.Fatalf("slug %q: displayName is the raw slug; want a generated alias", slug)
@@ -78,12 +79,12 @@ func TestActorAliasIsDeterministic(t *testing.T) {
 	b := tinyStore(t)
 	defer b.Close()
 	for _, slug := range []string{"claude:354bff2b", "grok:tars", "hermes:olymp"} {
-		first := a.EnsureActor(slug, "")
-		second := b.EnsureActor(slug, "")
+		first := a.EnsureActor(slug, "", "")
+		second := b.EnsureActor(slug, "", "")
 		if first.DisplayName != second.DisplayName {
 			t.Fatalf("slug %q: two stores assigned %q and %q; want the same alias", slug, first.DisplayName, second.DisplayName)
 		}
-		again := a.EnsureActor(slug, "")
+		again := a.EnsureActor(slug, "", "")
 		if again.DisplayName != first.DisplayName {
 			t.Fatalf("slug %q: repeat call renamed %q to %q", slug, first.DisplayName, again.DisplayName)
 		}
@@ -110,7 +111,7 @@ func TestActorAliasHarnessSuffix(t *testing.T) {
 		{"claude", ""}, // the claude entry keys on "claude:" — bare "claude" is unknown
 	}
 	for _, tc := range cases {
-		u := st.EnsureActor(tc.slug, "")
+		u := st.EnsureActor(tc.slug, "", "")
 		if tc.suffix == "" {
 			if strings.Contains(u.DisplayName, "(") {
 				t.Fatalf("slug %q: displayName %q carries a harness suffix; want none", tc.slug, u.DisplayName)
@@ -128,10 +129,10 @@ func TestActorAliasHarnessSuffix(t *testing.T) {
 func TestActorAliasExplicitNameWins(t *testing.T) {
 	st := tinyStore(t)
 	defer st.Close()
-	if u := st.EnsureActor("claude:354bff2b", "Claude (build 1)"); u.DisplayName != "Claude (build 1)" {
+	if u := st.EnsureActor("claude:354bff2b", "Claude (build 1)", ""); u.DisplayName != "Claude (build 1)" {
 		t.Fatalf("explicit name=%q, want it verbatim", u.DisplayName)
 	}
-	if u := st.EnsureActor("claude:354bff2b", ""); u.DisplayName != "Claude (build 1)" {
+	if u := st.EnsureActor("claude:354bff2b", "", ""); u.DisplayName != "Claude (build 1)" {
 		t.Fatalf("repeat without name: displayName=%q, want the explicit name kept", u.DisplayName)
 	}
 }
@@ -146,7 +147,7 @@ func TestActorAliasDoesNotMigrateExistingUsers(t *testing.T) {
 	st.Apply(fixtures.Doc{Users: []fixtures.User{
 		{AccountID: "claude:legacy", DisplayName: "claude:legacy", AccountType: "agent"},
 	}})
-	u := st.EnsureActor("claude:legacy", "")
+	u := st.EnsureActor("claude:legacy", "", "")
 	if u.DisplayName != "claude:legacy" {
 		t.Fatalf("pre-existing slug-named user rewritten: displayName=%q", u.DisplayName)
 	}
@@ -161,7 +162,7 @@ func TestActorAliasConflictGetsNumericSuffix(t *testing.T) {
 	// display name under a different account. Conflict compares the full
 	// assigned name, suffix included — that is the string the UI shows.
 	probe := tinyStore(t)
-	full := probe.EnsureActor("grok:collide", "").DisplayName
+	full := probe.EnsureActor("grok:collide", "", "").DisplayName
 	probe.Close()
 	if !strings.HasSuffix(full, " (Grok)") {
 		t.Fatalf("probe assigned %q, want a (Grok)-suffixed name", full)
@@ -172,7 +173,7 @@ func TestActorAliasConflictGetsNumericSuffix(t *testing.T) {
 	st.Apply(fixtures.Doc{Users: []fixtures.User{
 		{AccountID: "5b10a2844c20165700ede77g", DisplayName: full},
 	}})
-	u := st.EnsureActor("grok:collide", "")
+	u := st.EnsureActor("grok:collide", "", "")
 	want := strings.TrimSuffix(full, " (Grok)") + " 2 (Grok)"
 	if u.DisplayName != want {
 		t.Fatalf("conflict: displayName=%q, want %q", u.DisplayName, want)
@@ -188,7 +189,7 @@ func TestActorAliasSurvivesPersistRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assigned := st.EnsureActor("claude:354bff2b", "").DisplayName
+	assigned := st.EnsureActor("claude:354bff2b", "", "").DisplayName
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +210,7 @@ func TestActorAliasSurvivesPersistRoundTrip(t *testing.T) {
 	if found != assigned {
 		t.Fatalf("persisted displayName=%q, want the assigned alias %q", found, assigned)
 	}
-	if u := st2.EnsureActor("claude:354bff2b", ""); u.DisplayName != assigned {
+	if u := st2.EnsureActor("claude:354bff2b", "", ""); u.DisplayName != assigned {
 		t.Fatalf("post-reload EnsureActor displayName=%q, want %q", u.DisplayName, assigned)
 	}
 }
@@ -238,7 +239,7 @@ func TestActorAliasKoreanFormat(t *testing.T) {
 	st := koTinyStore(t)
 	defer st.Close()
 	for _, slug := range []string{"claude:354bff2b", "grok:tars", "zeta:9f3a", "hermes:olymp", "claude:9c2d71e0"} {
-		u := st.EnsureActor(slug, "")
+		u := st.EnsureActor(slug, "", "")
 		t.Logf("%s -> %s", slug, u.DisplayName)
 		if u.DisplayName == slug {
 			t.Fatalf("slug %q: displayName is the raw slug; want a generated alias", slug)
@@ -257,12 +258,12 @@ func TestActorAliasKoreanDeterministic(t *testing.T) {
 	b := koTinyStore(t)
 	defer b.Close()
 	for _, slug := range []string{"claude:354bff2b", "grok:tars", "hermes:olymp"} {
-		first := a.EnsureActor(slug, "")
-		second := b.EnsureActor(slug, "")
+		first := a.EnsureActor(slug, "", "")
+		second := b.EnsureActor(slug, "", "")
 		if first.DisplayName != second.DisplayName {
 			t.Fatalf("slug %q: two ko stores assigned %q and %q; want the same alias", slug, first.DisplayName, second.DisplayName)
 		}
-		again := a.EnsureActor(slug, "")
+		again := a.EnsureActor(slug, "", "")
 		if again.DisplayName != first.DisplayName {
 			t.Fatalf("slug %q: repeat call renamed %q to %q", slug, first.DisplayName, again.DisplayName)
 		}
@@ -276,17 +277,17 @@ func TestActorAliasKoreanDeterministic(t *testing.T) {
 func TestActorAliasKoreanExplicitNameAndLocaleChange(t *testing.T) {
 	st := koTinyStore(t)
 	defer st.Close()
-	if u := st.EnsureActor("claude:354bff2b", "에이전트 1호"); u.DisplayName != "에이전트 1호" {
+	if u := st.EnsureActor("claude:354bff2b", "에이전트 1호", ""); u.DisplayName != "에이전트 1호" {
 		t.Fatalf("explicit name=%q, want it verbatim", u.DisplayName)
 	}
-	assigned := st.EnsureActor("grok:tars", "").DisplayName
+	assigned := st.EnsureActor("grok:tars", "", "").DisplayName
 	if err := st.SetLocale(locale.EN); err != nil {
 		t.Fatal(err)
 	}
-	if u := st.EnsureActor("grok:tars", ""); u.DisplayName != assigned {
+	if u := st.EnsureActor("grok:tars", "", ""); u.DisplayName != assigned {
 		t.Fatalf("after locale change: displayName=%q, want the stored alias %q kept", u.DisplayName, assigned)
 	}
-	if u := st.EnsureActor("claude:354bff2b", ""); u.DisplayName != "에이전트 1호" {
+	if u := st.EnsureActor("claude:354bff2b", "", ""); u.DisplayName != "에이전트 1호" {
 		t.Fatalf("repeat without name: displayName=%q, want the explicit name kept", u.DisplayName)
 	}
 }
@@ -298,7 +299,7 @@ func TestActorAliasKoreanConflictGetsNumericSuffix(t *testing.T) {
 	// Discover what the slug is assigned in a ko store, then pre-claim
 	// exactly that display name under a different account.
 	probe := koTinyStore(t)
-	full := probe.EnsureActor("grok:collide", "").DisplayName
+	full := probe.EnsureActor("grok:collide", "", "").DisplayName
 	probe.Close()
 	if !koreanAliasPattern.MatchString(full) || !strings.HasSuffix(full, " (Grok)") {
 		t.Fatalf("probe assigned %q, want a Hangul (Grok)-suffixed name", full)
@@ -309,7 +310,7 @@ func TestActorAliasKoreanConflictGetsNumericSuffix(t *testing.T) {
 	st.Apply(fixtures.Doc{Users: []fixtures.User{
 		{AccountID: "5b10a2844c20165700ede77g", DisplayName: full},
 	}})
-	u := st.EnsureActor("grok:collide", "")
+	u := st.EnsureActor("grok:collide", "", "")
 	want := strings.TrimSuffix(full, " (Grok)") + " 2 (Grok)"
 	if u.DisplayName != want {
 		t.Fatalf("conflict: displayName=%q, want %q", u.DisplayName, want)
@@ -322,7 +323,7 @@ func TestActorAliasKoreanConflictGetsNumericSuffix(t *testing.T) {
 func TestActorAliasJaDeFallBackToEnglish(t *testing.T) {
 	for _, c := range []locale.Code{locale.JA, locale.DE} {
 		st := tinyStore(t)
-		u := st.EnsureActor("grok:tars", "")
+		u := st.EnsureActor("grok:tars", "", "")
 		name := u.DisplayName
 		st.Close()
 		if !aliasPattern.MatchString(name) {
@@ -361,8 +362,8 @@ func TestActorAliasKoreanSharesIndexWithEnglish(t *testing.T) {
 	ko := koTinyStore(t)
 	defer ko.Close()
 	for _, slug := range []string{"claude:354bff2b", "grok:tars", "zeta:9f3a", "hermes:olymp"} {
-		enName := en.EnsureActor(slug, "").DisplayName
-		koName := ko.EnsureActor(slug, "").DisplayName
+		enName := en.EnsureActor(slug, "", "").DisplayName
+		koName := ko.EnsureActor(slug, "", "").DisplayName
 		if m := regexp.MustCompile(` \([^()]*\)$`).FindString(enName); m != "" && !strings.HasSuffix(koName, m) {
 			t.Fatalf("slug %q: harness suffix differs between locales: en %q, ko %q", slug, enName, koName)
 		}
@@ -446,5 +447,34 @@ func TestActorNameDictionariesKO(t *testing.T) {
 				t.Errorf("word %q appears in both Korean dictionaries", adj)
 			}
 		}
+	}
+}
+
+// TestActorAccountTypeIsCreationOnly (gadak GDK-1973): the account type
+// (from X-Issuetap-Actor-Type, "person" arriving here as "atlassian")
+// decides what a first-seen slug is created as — empty means "agent",
+// today's behaviour. It is creation-only, like the display name: a slug
+// that already exists is returned as it is, whatever the caller now says.
+// A nameless person slug still gets the friendly alias — the alias is
+// about a missing name, not about the kind.
+func TestActorAccountTypeIsCreationOnly(t *testing.T) {
+	st := tinyStore(t)
+	defer st.Close()
+	if u := st.EnsureActor("claude:354bff2b", "", ""); u.AccountType != "agent" {
+		t.Fatalf("default accountType=%q, want agent", u.AccountType)
+	}
+	// The existing slug keeps the type it was created with.
+	if u := st.EnsureActor("claude:354bff2b", "", "atlassian"); u.AccountType != "agent" {
+		t.Fatalf("existing slug accountType=%q, want agent kept (the type is creation-only)", u.AccountType)
+	}
+	if u := st.EnsureActor("human:kim", "", "atlassian"); u.AccountType != "atlassian" {
+		t.Fatalf("person accountType=%q, want atlassian", u.AccountType)
+	}
+	// The reverse direction holds too: an existing person stays a person.
+	if u := st.EnsureActor("human:kim", "", ""); u.AccountType != "atlassian" {
+		t.Fatalf("existing person accountType=%q, want atlassian kept", u.AccountType)
+	}
+	if u := st.EnsureActor("human:sam", "", "atlassian"); !aliasPattern.MatchString(u.DisplayName) {
+		t.Fatalf("nameless person displayName=%q, want the generated alias", u.DisplayName)
 	}
 }

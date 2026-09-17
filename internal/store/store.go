@@ -81,6 +81,14 @@ type Options struct {
 	// instead of the deterministic seed clock — for a standalone workspace
 	// that is a real tracker, not a fixture-driven demo (gadak GDK-369).
 	WallClock bool
+	// RefuseForwardMigration refuses to open a persist stamped below this
+	// build's schema version instead of migrating it forward: Open returns
+	// a *PersistForwardRefusedError before any write, so the file is
+	// exactly what the older build left (gadak GDK-1967 — a dev build
+	// must not move a release-written persist past the release that still
+	// reads it). A missing file is still created at head, and a newer
+	// stamp keeps its own refusal.
+	RefuseForwardMigration bool
 }
 
 // DefaultPersistDebounce is retained for API compatibility. PersistDebounce
@@ -159,7 +167,7 @@ func openStore(opt Options) (*Store, error) {
 	if err := inspectPersistPath(opt.PersistPath); err != nil {
 		return nil, err
 	}
-	db, err := openExistingFileDB(opt.PersistPath, blobDir)
+	db, err := openExistingFileDB(opt.PersistPath, blobDir, opt.RefuseForwardMigration)
 	if err != nil {
 		return nil, err
 	}

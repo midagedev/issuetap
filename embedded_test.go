@@ -6,7 +6,9 @@ package issuetap_test
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -14,6 +16,8 @@ import (
 	"time"
 
 	issuetap "github.com/midagedev/issuetap"
+
+	_ "modernc.org/sqlite"
 )
 
 // Compiled as an external test package on purpose: it may only use the
@@ -173,6 +177,44 @@ func TestEmbeddedHealthz(t *testing.T) {
 	e.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte(`"ok":true`)) {
 		t.Fatalf("healthz: %d: %s", rec.Code, rec.Body)
+	}
+}
+
+// TestEmbeddedRefusesForwardMigration (gadak GDK-1967): with
+// RefuseForwardMigration, NewEmbedded refuses a persist stamped below
+// this build's schema version instead of migrating it, and the refusal
+// matches the root-level type — an embedder prints its operator hint
+// without importing anything under internal/.
+func TestEmbeddedRefusesForwardMigration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.db")
+	e, err := issuetap.NewEmbedded(issuetap.EmbeddedConfig{PersistPath: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// Downgrade the stamp to schema 1, as a release-written persist would
+	// carry it: the refusal reads the stamp, not the tables.
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`PRAGMA user_version = 1`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	_, err = issuetap.NewEmbedded(issuetap.EmbeddedConfig{PersistPath: path, RefuseForwardMigration: true})
+	var ref *issuetap.PersistForwardRefusedError
+	if !errors.As(err, &ref) {
+		t.Fatalf("the refusal must match the root-level type via errors.As, got %v", err)
+	}
+	if ref.Have != 1 || ref.Want != 3 {
+		t.Errorf("refusal = {Have: %d, Want: %d}, want {1, 3}", ref.Have, ref.Want)
+	}
+	if got := issuetap.PersistSchemaVersion(); got != 3 {
+		t.Errorf("PersistSchemaVersion() = %d, want 3", got)
 	}
 }
 

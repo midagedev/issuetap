@@ -232,6 +232,31 @@ func persistSchemaError(path string, have, want int) error {
 		path, have, want, backupPath(path, have))
 }
 
+// PersistForwardRefusedError is Open's refusal to migrate a persist
+// forward when Options.RefuseForwardMigration is set: the file is the
+// original record an older build still needs (gadak GDK-1967), so the
+// embedder — not this package — decides when it may move. Have is the
+// file's PRAGMA user_version, Want this build's. No write happened
+// before the refusal: no migration, no backup, the stamp is unchanged.
+// Re-exported at the root package for embedders that cannot import
+// internal packages.
+type PersistForwardRefusedError struct {
+	Path string
+	Have int
+	Want int
+}
+
+func (e *PersistForwardRefusedError) Error() string {
+	return fmt.Sprintf("persist %s: schema_version %d is behind this build's %d, and the embedder refused to migrate it forward",
+		e.Path, e.Have, e.Want)
+}
+
+// PersistSchemaVersion is this build's on-disk persist stamp, exported so
+// the root embedding package can hand the number to embedders (printing
+// "persist <have> — build <want>" beside a refusal) without exposing the
+// constant itself.
+func PersistSchemaVersion() int { return persistSchemaVersion }
+
 // persistForeignError is the refusal for a SQLite file this build can read
 // the stamp of but which holds no issuetap graph — somebody else's database
 // under our path. Blaming the version would send the reader to upgrade a
@@ -305,7 +330,7 @@ func createFileDB(path string) (*sql.DB, error) {
 	return db, nil
 }
 
-func openExistingFileDB(path, blobDir string) (*sql.DB, error) {
+func openExistingFileDB(path, blobDir string, refuseForward bool) (*sql.DB, error) {
 	db, err := sql.Open("sqlite", persistDSN(path))
 	if err != nil {
 		return nil, fmt.Errorf("persist: open %s: %w", path, err)
@@ -321,6 +346,14 @@ func openExistingFileDB(path, blobDir string) (*sql.DB, error) {
 		return nil, fmt.Errorf("persist: schema_version %s: %w", path, err)
 	}
 	if have < persistSchemaVersion {
+		// The embedder owns the "may this file move forward" call, and it
+		// must land before any write: a migration (or its backup) here
+		// would strand a release build on a file it can no longer read
+		// (gadak GDK-1967).
+		if refuseForward {
+			db.Close()
+			return nil, &PersistForwardRefusedError{Path: path, Have: have, Want: persistSchemaVersion}
+		}
 		if err := migratePersist(db, path, have, blobDir); err != nil {
 			db.Close()
 			return nil, err

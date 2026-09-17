@@ -32,7 +32,11 @@ and point PersistPath at a new `.db`. `PersistDebounce` is retained and
 is a no-op. A restart also re-seeds the id sequences and jumps the
 deterministic clock past the newest loaded timestamp, so post-restart
 mutations never collide with restored ids or sort before existing rows.
-Deleting the file reseeds from the fixture.
+Deleting the file reseeds from the fixture. `EmbeddedConfig.RefuseForwardMigration`
+(gadak GDK-1967) makes the embedding build refuse a lower-stamped persist
+instead of migrating it — `NewEmbedded` returns a `*PersistForwardRefusedError`
+before any write — so a dev build cannot move a release-written persist past
+the release binary that still reads it.
 
 Attachment content lives in the fixture document so snapshots round-trip:
 printable UTF-8 snapshots as inline `text:` (authored fixtures stay

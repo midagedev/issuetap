@@ -46,7 +46,29 @@ type EmbeddedConfig struct {
 	MaxAttachmentBytes int64
 	PersistDebounce    time.Duration // retained; no-op (writes commit before return)
 	WallClock          bool          // stamp records with wall time, not the seed clock (see store.Options)
+	// RefuseForwardMigration refuses to open a persist stamped below this
+	// build's schema version instead of migrating it forward — for
+	// embedders whose dev builds must not move a release-written persist
+	// past the release that still reads it (gadak GDK-1967). NewEmbedded
+	// fails with a *PersistForwardRefusedError before any write; the
+	// file is left exactly as the older build wrote it.
+	RefuseForwardMigration bool
 }
+
+// PersistForwardRefusedError is NewEmbedded's refusal to open a persist
+// stamped below this build's schema version when
+// EmbeddedConfig.RefuseForwardMigration is set (gadak GDK-1967): the file
+// was left exactly as the older build wrote it — no migration, no backup,
+// the stamp unchanged — and moving it forward is the embedder's call, not
+// this build's. An alias of the store type, so errors.As works without
+// importing anything under internal/.
+type PersistForwardRefusedError = store.PersistForwardRefusedError
+
+// PersistSchemaVersion is the persist schema stamp this build writes
+// (PRAGMA user_version), so an embedder can print "persist <have> —
+// build <want>" next to a PersistForwardRefusedError without knowing the
+// constant.
+func PersistSchemaVersion() int { return store.PersistSchemaVersion() }
 
 // Embedded is issuetap as an in-process dependency: the public embedding
 // contract (임베딩용 공개 계약). It serves the full HTTP surface — Jira
@@ -88,7 +110,8 @@ func NewEmbedded(cfg EmbeddedConfig) (*Embedded, error) {
 	st, err := store.Open(store.Options{
 		Seed: seed, Locale: loc,
 		PersistPath: cfg.PersistPath, PersistDebounce: cfg.PersistDebounce, BlobDir: cfg.BlobDir,
-		WallClock: cfg.WallClock,
+		WallClock:              cfg.WallClock,
+		RefuseForwardMigration: cfg.RefuseForwardMigration,
 	})
 	if err != nil {
 		return nil, err

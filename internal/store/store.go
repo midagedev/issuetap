@@ -2037,7 +2037,12 @@ func (s *Store) Users() []model.User {
 	for _, u := range list {
 		out = append(out, *u)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].DisplayName < out[j].DisplayName })
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].DisplayName != out[j].DisplayName {
+			return out[i].DisplayName < out[j].DisplayName
+		}
+		return out[i].AccountID < out[j].AccountID
+	})
 	return out
 }
 
@@ -2087,19 +2092,21 @@ func (s *Store) SearchUsers(query string, max int) []model.User {
 	return out
 }
 
-// DefaultUser is the first user (used for /myself when the credential email
-// is not in the fixture).
+// DefaultUser is the first person (used for /myself when the request names
+// nobody, or the credential email is not in the fixture). Agents are users too
+// — their first write provisions them — but a request that names nobody is
+// never theirs.
 func (s *Store) DefaultUser() *model.User {
-	users := s.Users()
-	if len(users) == 0 {
-		return &model.User{
-			AccountID: "5b10a2844c20165700ede21g", DisplayName: "Ada Lovelace",
-			Email: "you@example.com", Active: true, TimeZone: "Asia/Seoul",
-			AccountType: "atlassian",
+	for _, u := range s.Users() {
+		if u.AccountType != "agent" {
+			return &u
 		}
 	}
-	u := users[0]
-	return &u
+	return &model.User{
+		AccountID: "5b10a2844c20165700ede21g", DisplayName: "Ada Lovelace",
+		Email: "you@example.com", Active: true, TimeZone: "Asia/Seoul",
+		AccountType: "atlassian",
+	}
 }
 
 // Spaces lists spaces. globalOnly drops personal (~) spaces the way gadak

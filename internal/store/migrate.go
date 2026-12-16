@@ -44,7 +44,7 @@ func backupPath(persist string, to int) string {
 
 func migratePersist(db *sql.DB, path string, have int, blobDir string) error {
 	if have < 1 {
-		return fmt.Errorf("persist %s: schema_version %d is not a version this build can migrate", path, have)
+		return fmt.Errorf("persist %s: schema_version %d is not a version this build can migrate (it reads 1 through %d)", path, have, persistSchemaVersion)
 	}
 	if have < 2 {
 		if err := migrateV1toV2(db, path, blobDir); err != nil {

@@ -95,7 +95,7 @@ func TestRefusingAnUnstampedPersistIsHonestAndNonDestructive(t *testing.T) {
 	}
 	assertPersistIntact(t, path, 0)
 	msg := err.Error()
-	for _, want := range []string{"schema_version 0", fmt.Sprintf("%d", persistSchemaVersion), path} {
+	for _, want := range []string{"schema_version 0", fmt.Sprintf("1 through %d", persistSchemaVersion), path} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("the refusal does not mention %q: %s", want, msg)
 		}

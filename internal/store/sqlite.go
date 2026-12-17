@@ -1014,14 +1014,12 @@ func (s *Store) resolutionIDsLocked() []string {
 
 // --- fields ---
 
+// putFieldLocked is one statement on purpose: every open of an older persist
+// backfills the Sprint row, several processes can be opening at once, and a
+// lookup followed by an insert panicked the one that came second.
 func (s *Store) putFieldLocked(f model.FieldInfo) {
-	ord := s.sqlCount(`SELECT COUNT(*) FROM fields`)
-	if b, ok := s.sqlBlob(`SELECT blob FROM fields WHERE id=?`, f.ID); ok {
-		_ = b
-		s.sqlExec(`UPDATE fields SET blob=? WHERE id=?`, encodeField(f), f.ID)
-		return
-	}
-	s.sqlExec(`INSERT INTO fields(id, ord, blob) VALUES(?,?,?)`, f.ID, ord, encodeField(f))
+	s.sqlExec(`INSERT INTO fields(id, ord, blob) VALUES(?,(SELECT COUNT(*) FROM fields),?)
+		ON CONFLICT(id) DO UPDATE SET blob=excluded.blob`, f.ID, encodeField(f))
 }
 
 func (s *Store) replaceFieldsLocked(fields []model.FieldInfo) {

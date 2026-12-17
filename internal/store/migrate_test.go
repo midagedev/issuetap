@@ -16,6 +16,8 @@ import (
 	"testing"
 
 	"github.com/midagedev/issuetap/internal/model"
+	"strconv"
+	"time"
 )
 
 // writeV1Persist builds a database exactly as the pre-migration binary
@@ -234,6 +236,43 @@ func TestConcurrentOpensBothSucceed(t *testing.T) {
 		defer stores[i].Close()
 		if got, _ := stores[i].AttachmentBytes("70001"); !bytes.Equal(got, body) {
 			t.Errorf("open %d cannot read the attachment", i)
+		}
+	}
+}
+
+// The same race with enough attachments that one open is still reading bytes
+// when the other commits: the rows it listed are gone, because they moved.
+func TestConcurrentOpensSurviveRowsMovingMidRead(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "issuetap.db")
+	bodies := map[string][]byte{}
+	for i := range 60 {
+		bodies[strconv.Itoa(70001+i)] = []byte("attachment " + strconv.Itoa(i))
+	}
+	writeV1Persist(t, path, bodies)
+
+	var wg sync.WaitGroup
+	stores := make([]*Store, 6)
+	errs := make([]error, len(stores))
+	for i := range stores {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			time.Sleep(time.Duration(i) * 4 * time.Millisecond)
+			stores[i], errs[i] = Open(Options{Seed: 1, PersistPath: path})
+		}(i)
+	}
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			t.Errorf("open %d failed: %v", i, err)
+			continue
+		}
+		defer stores[i].Close()
+		for id, want := range bodies {
+			if got, _ := stores[i].AttachmentBytes(id); !bytes.Equal(got, want) {
+				t.Errorf("open %d: attachment %s reads back wrong", i, id)
+			}
 		}
 	}
 }

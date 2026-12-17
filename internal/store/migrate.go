@@ -31,6 +31,7 @@ package store
 import (
 	"bytes"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -135,7 +136,21 @@ func migrateV1toV2(db *sql.DB, path, blobDir string) error {
 	var truncated []string
 	for _, id := range ids {
 		var body []byte
-		if err := db.QueryRow(`SELECT bytes FROM attachments WHERE id=?`, id).Scan(&body); err != nil {
+		err := db.QueryRow(`SELECT bytes FROM attachments WHERE id=?`, id).Scan(&body)
+		if errors.Is(err, sql.ErrNoRows) {
+			// The row left between the scan and this read. Another process
+			// finishing the migration deletes the rows and raises the
+			// version in one transaction, so the version tells that apart
+			// from an older build deleting one attachment.
+			if err := db.QueryRow(`PRAGMA user_version`).Scan(&have); err != nil {
+				return err
+			}
+			if have >= 2 {
+				return nil
+			}
+			continue
+		}
+		if err != nil {
 			return fmt.Errorf("read attachment %s: %w", id, err)
 		}
 		st, err := bl.stage(bytes.NewReader(body), 0)

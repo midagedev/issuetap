@@ -144,8 +144,11 @@ func TestIdenticalBytesBecomeOneFile(t *testing.T) {
 	defer st.Close()
 
 	var files int
-	_ = filepath.Walk(filepath.Join(dir, "blobs"), func(p string, fi os.FileInfo, err error) error {
-		if err == nil && !fi.IsDir() && !strings.Contains(p, string(os.PathSeparator)+"tmp"+string(os.PathSeparator)) {
+	blobs := filepath.Join(dir, "blobs")
+	_ = filepath.Walk(blobs, func(p string, fi os.FileInfo, err error) error {
+		// Relative: on Linux the test's own directory is under /tmp.
+		rel, _ := filepath.Rel(blobs, p)
+		if err == nil && !fi.IsDir() && !strings.HasPrefix(rel, "tmp"+string(os.PathSeparator)) {
 			files++
 		}
 		return nil

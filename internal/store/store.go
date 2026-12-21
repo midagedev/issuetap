@@ -56,6 +56,14 @@ type Store struct {
 	// blobs owns attachment bytes: files under BlobDir when this store is
 	// file-backed, the attachments BLOB table when it is :memory:.
 	blobs blobs
+
+	// issueMu guards the decoded-issue cache Search reads (sqlite.go,
+	// searchIssuesLocked). Its own lock because Search holds mu for
+	// reading, and two readers must not build the cache at once.
+	issueMu      sync.Mutex
+	issueCache   []*model.Issue
+	issueCacheOK bool
+	issueCacheDV int
 }
 
 // Options seed a store.
@@ -1349,7 +1357,7 @@ func (s *Store) Search(jqlText string, offset, max int) (issues []*model.Issue, 
 	if err != nil {
 		return nil, 0, err
 	}
-	all := jql.Filter(s.allIssuesLocked(), q, s.Lookup(), 0, -1)
+	all := jql.Filter(s.searchIssuesLocked(), q, s.Lookup(), 0, -1)
 	total = len(all)
 	if offset < 0 {
 		offset = 0
@@ -1916,6 +1924,7 @@ func (s *Store) MergeStatus(fromID, toID string) error {
 		return err
 	}
 	committed = true
+	s.dropIssueCacheLocked() // the merge rewrote issue blobs inside its own transaction
 	return s.markDirtyLocked()
 }
 

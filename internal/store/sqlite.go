@@ -1091,6 +1091,46 @@ func (s *Store) transitionScreenIDsLocked() []string {
 func (s *Store) putIssueLocked(iss *model.Issue) {
 	s.sqlExec(`INSERT OR REPLACE INTO issues(key, id, blob) VALUES(?,?,?)`,
 		iss.Key, iss.ID, encodeIssue(iss))
+	s.dropIssueCacheLocked()
+}
+
+// dropIssueCacheLocked forgets the decoded issues Search keeps. Every
+// statement that writes the issues table calls it: putIssueLocked, and the
+// status merge, which rewrites blobs inside its own transaction.
+func (s *Store) dropIssueCacheLocked() {
+	s.issueMu.Lock()
+	s.issueCacheOK = false
+	s.issueMu.Unlock()
+}
+
+// searchIssuesLocked is allIssuesLocked for Search: every issue, in key
+// order, decoded once and kept until an issue is written. A search used to
+// decode the whole table per call, so paging a store of N issues cost N
+// decodes per page — 0.62s a page at 10,000 issues, and a sync reads a
+// page per hundred (gadak GDK-2095).
+//
+// Two writers can make the cache stale. This process: every statement that
+// writes the issues table calls dropIssueCacheLocked. Another
+// process on the same persist file: `PRAGMA data_version` moves when any other
+// connection commits, and a store holds exactly one connection
+// (SetMaxOpenConns(1)), so its value is comparable from one read to the next.
+// The version is read BEFORE the rows, so a commit that lands in between is
+// cached under the older number and rebuilt on the next search, never kept.
+//
+// The issues are shared between callers and must not be written through:
+// Search's callers render them. The slice is a copy, so a caller that sorts
+// it does not reorder anyone else's. Everything that edits an issue reads it
+// with issueByKeyLocked / allIssuesLocked, which still decode a private copy.
+func (s *Store) searchIssuesLocked() []*model.Issue {
+	dv := s.sqlCount(`PRAGMA data_version`)
+	s.issueMu.Lock()
+	defer s.issueMu.Unlock()
+	if !s.issueCacheOK || s.issueCacheDV != dv {
+		s.issueCache = s.allIssuesLocked()
+		s.issueCacheDV = dv
+		s.issueCacheOK = true
+	}
+	return append([]*model.Issue(nil), s.issueCache...)
 }
 
 func (s *Store) issueByKeyLocked(key string) *model.Issue {

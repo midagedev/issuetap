@@ -22,6 +22,7 @@ package jql
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -428,28 +429,40 @@ func sortIssues(issues []*model.Issue, order []Order) {
 		// Default: updated desc, then key asc — Cloud's usual.
 		order = []Order{{Field: "updated", Desc: true}, {Field: "key", Desc: false}}
 	}
-	// Insertion sort is fine: fixtures are small; determinism matters more.
-	for i := 1; i < len(issues); i++ {
-		j := i
-		for j > 0 && less(issues[j], issues[j-1], order) {
-			issues[j], issues[j-1] = issues[j-1], issues[j]
-			j--
-		}
+	// Each issue's order values are computed once, then sorted on. The
+	// comparator used to derive them per comparison — two timestamp parses
+	// each — under an insertion sort, which was written when a store was a
+	// test fixture of a few dozen issues. At 10,000 issues one page of
+	// search spent 0.3s here (gadak GDK-2095). The order is total (the key
+	// breaks every tie), so the result does not depend on the algorithm.
+	type keyed struct {
+		iss  *model.Issue
+		vals []string
 	}
-}
-
-func less(a, b *model.Issue, order []Order) bool {
-	for _, o := range order {
-		av, bv := orderVal(a, o.Field), orderVal(b, o.Field)
-		if av == bv {
-			continue
+	rows := make([]keyed, len(issues))
+	for i, iss := range issues {
+		vals := make([]string, len(order))
+		for k, o := range order {
+			vals[k] = orderVal(iss, o.Field)
 		}
-		if o.Desc {
-			return av > bv
-		}
-		return av < bv
+		rows[i] = keyed{iss: iss, vals: vals}
 	}
-	return a.Key < b.Key
+	sort.SliceStable(rows, func(i, j int) bool {
+		a, b := rows[i], rows[j]
+		for k, o := range order {
+			if a.vals[k] == b.vals[k] {
+				continue
+			}
+			if o.Desc {
+				return a.vals[k] > b.vals[k]
+			}
+			return a.vals[k] < b.vals[k]
+		}
+		return a.iss.Key < b.iss.Key
+	})
+	for i := range rows {
+		issues[i] = rows[i].iss
+	}
 }
 
 func orderVal(iss *model.Issue, field string) string {

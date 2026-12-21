@@ -1117,3 +1117,27 @@ func TestPostProject(t *testing.T) {
 	}
 	res.Body.Close()
 }
+
+// Server types the search body's expand as a list (v2 SearchRequestBean), so
+// a client that speaks Server correctly sends one. The decoder took only
+// Cloud's string and answered 400 to every Server sync that asked for the
+// changelog (gadak GDK-2095).
+func TestLegacySearchTakesExpandAsAList(t *testing.T) {
+	ts := testServer(t, locale.EN, dialect.DC)
+	defer ts.Close()
+	res := authPost(t, ts, "/rest/api/2/search", map[string]any{
+		"jql": "ORDER BY updated DESC", "maxResults": 1, "startAt": 0,
+		"fields": []string{"summary"}, "expand": []string{"changelog"},
+	})
+	if res.StatusCode != 200 {
+		t.Fatalf("status = %d, want 200 for expand sent as a list", res.StatusCode)
+	}
+	v := decode(t, res)
+	issues, _ := v["issues"].([]any)
+	if len(issues) != 1 {
+		t.Fatalf("issues = %d, want 1", len(issues))
+	}
+	if _, ok := issues[0].(map[string]any)["changelog"]; !ok {
+		t.Fatal("expand [changelog] did not expand the changelog")
+	}
+}

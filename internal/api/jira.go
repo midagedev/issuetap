@@ -442,12 +442,34 @@ func (s *Server) projectJSON(p *model.Project) map[string]any {
 }
 
 type searchBody struct {
-	JQL           string `json:"jql"`
-	MaxResults    int    `json:"maxResults"`
-	StartAt       int    `json:"startAt"`
-	Fields        any    `json:"fields"`
-	Expand        string `json:"expand"`
-	NextPageToken string `json:"nextPageToken"`
+	JQL           string    `json:"jql"`
+	MaxResults    int       `json:"maxResults"`
+	StartAt       int       `json:"startAt"`
+	Fields        any       `json:"fields"`
+	Expand        expandArg `json:"expand"`
+	NextPageToken string    `json:"nextPageToken"`
+}
+
+// expandArg is a search body's expand in either shape Jira takes: v3 (Cloud)
+// sends the comma-separated string, v2 (Server / Data Center) types
+// SearchRequestBean.expand as a list — and answers 400 to the string. A
+// client that speaks Server correctly therefore sends a list, and a decoder
+// that takes only the string refused every Server sync with a changelog
+// (gadak GDK-2095). Both land as the comma-joined form issueJSON reads.
+type expandArg string
+
+func (e *expandArg) UnmarshalJSON(b []byte) error {
+	var one string
+	if err := json.Unmarshal(b, &one); err == nil {
+		*e = expandArg(one)
+		return nil
+	}
+	var many []string
+	if err := json.Unmarshal(b, &many); err != nil {
+		return err
+	}
+	*e = expandArg(strings.Join(many, ","))
+	return nil
 }
 
 func decodeFields(v any) []string {
@@ -498,7 +520,7 @@ func (s *Server) postSearchJQL(w http.ResponseWriter, r *http.Request) {
 	fields := decodeFields(body.Fields)
 	outIssues := make([]any, 0, len(issues))
 	for _, iss := range issues {
-		outIssues = append(outIssues, s.issueJSON(r, iss, fields, body.Expand))
+		outIssues = append(outIssues, s.issueJSON(r, iss, fields, string(body.Expand)))
 	}
 	page := map[string]any{"issues": outIssues}
 	next := offset + len(issues)
@@ -538,7 +560,7 @@ func (s *Server) legacySearch(w http.ResponseWriter, r *http.Request) {
 		body.JQL = r.URL.Query().Get("jql")
 		body.StartAt = atoiDefault(r.URL.Query().Get("startAt"), 0)
 		body.MaxResults = atoiDefault(r.URL.Query().Get("maxResults"), 50)
-		body.Expand = r.URL.Query().Get("expand")
+		body.Expand = expandArg(r.URL.Query().Get("expand"))
 		if f := r.URL.Query().Get("fields"); f != "" {
 			body.Fields = f
 		}
@@ -564,7 +586,7 @@ func (s *Server) legacySearch(w http.ResponseWriter, r *http.Request) {
 	fields := decodeFields(body.Fields)
 	outIssues := make([]any, 0, len(issues))
 	for _, iss := range issues {
-		outIssues = append(outIssues, s.issueJSON(r, iss, fields, body.Expand))
+		outIssues = append(outIssues, s.issueJSON(r, iss, fields, string(body.Expand)))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"expand":     "schema,names",

@@ -10,6 +10,13 @@ Before contributing, read:
 - `docs/LOCALES.md` for the name-keying trap
 - `SECURITY.md` for secret handling
 
+## Contributions made with agents are welcome
+
+Use a coding agent for the code, the issue or the pull request, as much as you
+like. Point it at [`AGENTS.md`](AGENTS.md) first. The bar is the same as for
+any other change: it does what the description says, and the checks in "Before
+Sending Changes" were really run.
+
 ## Development Setup
 
 ```bash

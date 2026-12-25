@@ -3375,10 +3375,90 @@ func (s *Store) applyUpdateOps(iss *model.Issue, update map[string]any) error {
 			iss.Components = next
 			delete(iss.Custom, "components")
 		default:
-			return fmt.Errorf("unsupported update field: %s", field)
+			f := s.fieldByIDLocked(field)
+			if f == nil || !f.Custom {
+				return fmt.Errorf("unsupported update field: %s", field)
+			}
+			next, err := s.applyCustomOpsLocked(*f, iss.Custom[field], ops)
+			if err != nil {
+				return err
+			}
+			if iss.Custom == nil {
+				iss.Custom = map[string]any{}
+			}
+			iss.Custom[field] = next
 		}
 	}
 	return nil
+}
+
+// applyCustomOpsLocked applies the operations editmeta offers for a custom
+// field: "set" for every kind, "add" and "remove" for a list of options. The
+// result is a new value, because current is shared with the stored issue.
+func (s *Store) applyCustomOpsLocked(f model.FieldInfo, current any, ops []any) (any, error) {
+	refused := FieldError{Field: f.ID, Msg: "unsupported operation"}
+	for _, raw := range ops {
+		op, ok := raw.(map[string]any)
+		if !ok || len(op) != 1 {
+			return nil, FieldError{Field: f.ID, Msg: "update operation must be an object with one operation"}
+		}
+		if v, ok := op["set"]; ok {
+			if err := s.validateCustomWriteLocked(f.ID, v); err != nil {
+				return nil, err
+			}
+			current = v
+			continue
+		}
+		v, add := op["add"]
+		if !add {
+			if v, ok = op["remove"]; !ok {
+				return nil, refused
+			}
+		}
+		if fieldKind(f) != KindOptionArray {
+			return nil, refused
+		}
+		if err := s.validateCustomWriteLocked(f.ID, []any{v}); err != nil {
+			return nil, err
+		}
+		id := optionID(v, f.Options)
+		next := []any{}
+		held, _ := asAnySlice(current)
+		for _, item := range held {
+			if optionID(item, f.Options) != id {
+				next = append(next, item)
+			} else if add {
+				next, add = append(next, item), false
+			}
+		}
+		if add {
+			next = append(next, v)
+		}
+		current = next
+	}
+	return current, nil
+}
+
+// optionID is the catalog id behind an option reference: {id}, {value}, or
+// either one as a bare string. A reference to no option is returned as it is.
+func optionID(v any, opts []model.FieldOption) string {
+	ref, _ := v.(string)
+	if m, ok := v.(map[string]any); ok {
+		if ref, _ = m["id"].(string); ref == "" {
+			ref, _ = m["value"].(string)
+		}
+	}
+	for _, o := range opts {
+		if o.ID == ref {
+			return o.ID
+		}
+	}
+	for _, o := range opts {
+		if o.Value == ref {
+			return o.ID
+		}
+	}
+	return ref
 }
 
 func applyLabelOps(iss *model.Issue, ops []any) error {

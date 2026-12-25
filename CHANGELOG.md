@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `PUT /issue/{key}` takes `update` for custom fields, with the operations
+  editmeta names: `set` for each, `add` and `remove` for a multi-select. It
+  was refused, so a client had to send the whole list and undid what somebody
+  else had added meanwhile (gadak GDK-2246).
+- `GET /priority/search` and `GET /resolution/search`, the paged lists that
+  Cloud clients read now (gadak GDK-2130).
 - The Jira Software Agile API (`/rest/agile/1.0`) is served: one scrum
   board per project (materialized lazily), sprint create/read/update with
   the two Jira transitions (start needs dates, close sweeps incomplete

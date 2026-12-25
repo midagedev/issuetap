@@ -40,10 +40,14 @@ func (s *Server) handleJira(w http.ResponseWriter, r *http.Request, path string)
 		s.getStatuses(w, r)
 	case r.Method == http.MethodGet && suffix == "/priority":
 		s.getPriorities(w, r)
+	case r.Method == http.MethodGet && suffix == "/priority/search":
+		writePage(w, r, s.priorityList())
 	case r.Method == http.MethodGet && suffix == "/issuetype":
 		s.getIssueTypes(w, r)
 	case r.Method == http.MethodGet && suffix == "/resolution":
 		s.getResolutions(w, r)
+	case r.Method == http.MethodGet && suffix == "/resolution/search":
+		writePage(w, r, s.resolutionList())
 	case r.Method == http.MethodGet && suffix == "/issueLinkType":
 		s.getIssueLinkTypes(w, r)
 	case r.Method == http.MethodPost && suffix == "/issueLink":
@@ -204,12 +208,33 @@ func (s *Server) getStatuses(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) getPriorities(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.priorityList())
+}
+
+func (s *Server) priorityList() []any {
 	list := s.st.Priorities()
 	out := make([]any, 0, len(list))
 	for _, p := range list {
 		out = append(out, s.priorityJSON(p))
 	}
-	writeJSON(w, http.StatusOK, out)
+	return out
+}
+
+// writePage answers one page of list the way Cloud's catalog searches do.
+func writePage(w http.ResponseWriter, r *http.Request, list []any) {
+	limit := atoiDefault(r.URL.Query().Get("maxResults"), 50)
+	if limit <= 0 {
+		limit = 50
+	}
+	start := min(max(atoiDefault(r.URL.Query().Get("startAt"), 0), 0), len(list))
+	end := min(start+limit, len(list))
+	writeJSON(w, http.StatusOK, map[string]any{
+		"startAt":    start,
+		"maxResults": limit,
+		"total":      len(list),
+		"isLast":     end >= len(list),
+		"values":     list[start:end],
+	})
 }
 
 func (s *Server) getIssueTypes(w http.ResponseWriter, r *http.Request) {
@@ -222,12 +247,16 @@ func (s *Server) getIssueTypes(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) getResolutions(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.resolutionList())
+}
+
+func (s *Server) resolutionList() []any {
 	list := s.st.Resolutions()
 	out := make([]any, 0, len(list))
 	for _, rsl := range list {
 		out = append(out, map[string]any{"id": rsl.ID, "name": rsl.Name})
 	}
-	writeJSON(w, http.StatusOK, out)
+	return out
 }
 
 func (s *Server) getIssueLinkTypes(w http.ResponseWriter, r *http.Request) {

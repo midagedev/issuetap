@@ -89,30 +89,40 @@ func startIssuetap(t *testing.T, fixture string, loc locale.Code, fs []faults.Fa
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := &http.Server{Handler: s.Handler(), ReadHeaderTimeout: 5 * time.Second}
+	h := s.Handler()
+	mux := http.NewServeMux()
+	mux.Handle("/", h)
+	mux.Handle(servePrefix+"/", http.StripPrefix(servePrefix, h))
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { _ = srv.Close() })
 	return "http://" + ln.Addr().String(), st
 }
 
-func writeGadakHome(t *testing.T, site string) string {
+// servePrefix is where a gadak serve passes a paired workspace's requests on
+// to issuetap.
+const servePrefix = "/api/v1/origin"
+
+// writeGadakHome makes a workspace paired with the serve at base: that is how
+// gadak reaches an issuetap in another process. As an Atlassian site it would
+// be asked for Confluence REST v2, which issuetap does not serve.
+func writeGadakHome(t *testing.T, base string) string {
 	t.Helper()
 	home := t.TempDir()
-	off := false
-	cfg := map[string]any{
-		"site":        site,
-		"email":       "you@example.com",
-		"token":       "issuetap",
-		"updateCheck": off,
-		"notify":      off,
-		"confluence":  map[string]any{"spaces": []string{"DOCS"}},
-	}
-	b, err := json.MarshalIndent(cfg, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(home, "config.json"), b, 0o600); err != nil {
-		t.Fatal(err)
+	for name, v := range map[string]any{
+		"config.json": map[string]any{
+			"notify":     false,
+			"confluence": map[string]any{"spaces": []string{"DOCS"}},
+		},
+		"remote-origin.json": map[string]any{"endpoint": base, "token": "issuetap", "label": "conformance"},
+	} {
+		b, err := json.MarshalIndent(v, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(home, name), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return home
 }
